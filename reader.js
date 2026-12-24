@@ -1,5 +1,5 @@
 /* 音ゲースコア帳の読み取りスクリプト本体。
-   CHUNITHM-NET / オンゲキNET にログインした自分のブラウザの中で動き、自分のベスト記録を読み取ってスコア帳に渡す。
+   CHUNITHM-NET / オンゲキNET にログインした自分のブラウザの中で動き、自分のベスト記録と、入っているチームのポイント(CHUNITHMだけ)を読み取ってスコア帳に渡す。
    ブックマークが window.OTOGE_CFG に設定を入れてから、このファイルを読み込む。 */
 (function(){
 var CFG=Object.assign({auto:0,skip:'',url:'',origin:'',db:1,since:'20260601'},window.OTOGE_CFG);
@@ -33,6 +33,22 @@ o.push({ix:val(q(v,'[name=idx]')||q(v.closest('form')||v,'[name=idx]')),r:['',t,
 i('abplus')||i('abp.')||ab&&s==1010000?3:ab?2:i('fc.'),0,0,i('fb.'),num(tx(v,'.platinum_high_score_text_block').split('/')[0]),num(tx(v,'.platinum_high_score_star_block .f_b')),g,tx(v,'.score_level'),'']})});
 o.forEach(z=>{z.dup=n[z.r[1]]>1});
 return o},
+/* CHUNITHM-NET のチームのメンバー画面。m = [名前,今月のポイント,リーダー]。名前とポイントの組が崩れているときは読まない。none = チームに入っていない */
+team(d){
+var o=[],bad=0,b='.member_block_point_base',n='.player_name_in';
+d.querySelectorAll(b).forEach(e=>{
+var m=e,r=/(\d[\d,]*)(?![\d,]*[月日位年人%])/g,t=e.textContent,a=[],i=0,x;
+while(m&&!q(m,n))m=m.parentElement;
+while(x=r.exec(t)){a.push([t.slice(i,x.index),num(x[1])]);i=r.lastIndex}
+x=a.find(v=>/月間|今月|当月/.test(v[0]))||a.find(v=>!/累計|通算|先月/.test(v[0]));
+if(!m||!x||m.querySelectorAll(b).length>1)bad++;
+else o.push([tx(m,n),x[1],has(m,'leader')])});
+return{m:bad?[]:o,none:!bad&&!o.length&&/加入申請|チーム参加|所属していません|加入していません/.test(d.body?d.body.textContent:'')?1:0}},
+/* チームTOP。n = チーム名、e = エンブレムの色、r = 今月の順位 */
+teamTop(d){
+var t=d.body?d.body.textContent:'',r=/(?:順位|ランキング)\D{0,30}?(\d[\d,]*)\s*位/g,x,k=0;
+while(x=r.exec(t))if(!/先月|前月/.test(t.slice(Math.max(0,x.index-12),r.lastIndex))){k=num(x[1]);break}
+return{n:tx(d,'.team_name')||tx(d,'.player_team_name'),e:(/team_(?:emblem|bg)_(?:big_)?(normal|green|yellow|red|purple|silver|gold|rainbow)/.exec(d.body?d.body.innerHTML:'')||[])[1]||'',r:k}},
 count:(d,g)=>d.querySelectorAll(g=='chunithm'?'.musiclist_box':'.basic_btn .music_label').length,
 /* 一覧が無かった理由 */
 why(d){
@@ -45,10 +61,10 @@ d.querySelectorAll('[class]').forEach(e=>e.classList.forEach(n=>{c[n]=(c[n]||0)+
 return Object.keys(c).sort((a,b)=>c[b]-c[a]).slice(0,80).map(k=>k+':'+c[k]).join(' ')}}
 }
 
-/* 自分がログイン中の公式NETから、自分のベスト記録だけを読み取り、スコア帳に渡す。渡す先は自分のスコア帳だけ。
+/* 自分がログイン中の公式NETから、自分のベスト記録と、入っているチームのポイント(CHUNITHMだけ)を読み取り、スコア帳に渡す。渡す先は自分のスコア帳だけ。
    あわせて otoge-db(公開の楽曲データ)から、曲・定数・バージョンの最新情報を受け取る。記録を otoge-db に送ることはない。
    netparse.js とつなげた reader.js を公開の場所に置き、短いブックマークから毎回読み込む(build-reader.mjs)。設定画面からは、全部を1つにまとめたブックマークもコピーできる。書き方の決まりは netparse.js と同じ。
-   CFG = {auto: 1=コピーしてスコア帳を開く 2=コピーだけ 0=ボタンを待つ, skip: 読まない難易度, url: スコア帳のURL, origin: スコア帳の枠のオリジン, db: 楽曲データの場所, since: この日以降に追加された曲は全項目を渡す, ld: 短いブックマークから読み込んだとき1} */
+   CFG = {auto: 1=コピーしてスコア帳を開く 2=コピーだけ 0=ボタンを待つ, skip: 読まない難易度, url: スコア帳のURL, origin: スコア帳の枠のオリジン, db: 楽曲データの場所, since: この日以降に追加された曲は全項目を渡す, team: 0=チームのポイントを読まない, ld: 短いブックマークから読み込んだとき1} */
 (async()=>{
 var C=CFG,P=NetParse(),q=P.q,tx=P.tx,D=document,O=location.origin,H=location.hostname,ch=/chunithm-net/.test(H),game=ch?'chunithm':'ongeki',old=q(D,'#otoge-note'),ta,
 wait=t=>new Promise(r=>setTimeout(r,t)),
@@ -71,7 +87,7 @@ get=async(u,p)=>{for(var t=0;;t++){try{
 var r=await fetch(u,p?{method:'POST',body:new URLSearchParams(p)}:{});if(!r.ok)throw Error('公式サイトが応答しません ('+r.status+')。');
 return new DOMParser().parseFromString(await r.text(),'text/html')}catch(e){if(t)throw e;await wait(2500)}}},
 base=O+(ch?/chuni-mobile/.test(location.pathname)||H=='new.chunithm-net.com'?'/chuni-mobile/html/mobile/':'/mobile/':'/ongeki-mobile/'),
-info={app:w.id='otoge-note',kind:'debug',game,path:location.pathname,steps:[]},log=(n,x)=>info.steps.push(n+': '+x),rows=[],pl={},bad=[],stop='',h,d,i,k,z,
+info={app:w.id='otoge-note',kind:'debug',game,path:location.pathname,steps:[]},log=(n,x)=>info.steps.push(n+': '+x),rows=[],pl={},bad=[],stop='',h,d,i,k,z,T=0,
 db=C.db&&fetch(C.db+game+'/data/music-ex.json').then(r=>r.json()).then(a=>a.map(x=>{var o={};for(var k in x)if(x[k]&&(x.date_added>=C.since?!/url|link|intl|chara|enemy|copy/.test(k):/^(id|lev_[a-z]+(_i)?)$/.test(k)))o[k]=x[k];return o})).catch(()=>0);
 w.run=1;
 try{
@@ -101,8 +117,15 @@ rows.push(z.r)}
 }catch(e){log(N,e.message);bad.push(N);if(!rows.length)stop=e.message}
 }
 if(!rows.length)throw Error(stop||'記録の一覧が見つかりません。');
+if(ch&&C.team!==0){
+say('チームのポイントを読み取っています…');await wait(1000);
+try{
+d=await get(base+'team/teamMember');T=P.team(d);
+if(T.m.length){await wait(1000);try{Object.assign(T,P.teamTop(await get(base+'team/teamTop/')))}catch(e){log('team',e.message)}}
+else T=T.none?0:{shape:P.shape(d)}
+}catch(e){T=0;log('team',e.message)}}
 say('最新の曲情報を受け取っています…');
-var s=JSON.stringify({app:'otoge-note',kind:'scores',v:1,bm:3,ld:C.ld,game,at:Date.now(),player:pl,rows,songs:await Promise.race([db,wait(12000)])||0});
+var s=JSON.stringify({app:'otoge-note',kind:'scores',v:1,bm:3,ld:C.ld,game,at:Date.now(),player:pl,rows,team:T,songs:await Promise.race([db,wait(12000)])||0});
 if(window.CompressionStream){
 var u=new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());k='';
 for(i=0;i<u.length;i+=8192)k+=String.fromCharCode.apply(0,u.subarray(i,i+8192));s='OTOGE1:'+btoa(k)}
